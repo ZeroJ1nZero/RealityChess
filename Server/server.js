@@ -5,6 +5,12 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+
+// 내 PC에서 실행할 때: `neon deploy`가 만든 .env.local 의 DATABASE_URL 을 읽는다.
+// (Render 같은 배포 서버에는 이 파일이 없고, 대시보드의 환경 변수를 쓴다. 이미 있는 값은 덮어쓰지 않는다.)
+const envFile = path.join(__dirname, '.env.local');
+if (!process.env.NO_ENV_FILE && fs.existsSync(envFile)) process.loadEnvFile(envFile);
+
 const { WebSocketServer } = require('ws');
 const { createStore, normName, nameKey } = require('./store');
 

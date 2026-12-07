@@ -9,3 +9,8 @@
 *.sln
 .vs/
 .idea/
+
+# 비밀 정보 (Neon 연결 문자열 등)
+.env
+.env.*
+.neon/

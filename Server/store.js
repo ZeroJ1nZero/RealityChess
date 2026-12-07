@@ -98,7 +98,8 @@ class PgStore {
   constructor(url) {
     const { Pool } = require('pg');
     const local = /localhost|127\.0\.0\.1/.test(url);
-    this.pool = new Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 4 });
+    // Neon 등은 정식 인증서가 있으므로 인증서까지 확인한다
+    this.pool = new Pool({ connectionString: url, ssl: local ? false : true, max: 4 });
   }
   async init() {
     await this.pool.query(`

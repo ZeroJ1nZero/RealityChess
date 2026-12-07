@@ -13,7 +13,7 @@ const DATA = path.join(os.tmpdir(), `rc-test-${process.pid}.json`);
 
 function startServer() {
   const p = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, PORT, DATA_FILE: DATA, DATABASE_URL: '', AWAY_MS: '1500', CLOCK_MS: '4000', CLOCK_SLACK_MS: '500' },
+    env: { ...process.env, PORT, DATA_FILE: DATA, DATABASE_URL: '', NO_ENV_FILE: '1', AWAY_MS: '1500', CLOCK_MS: '4000', CLOCK_SLACK_MS: '500' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   return new Promise(res => p.stdout.on('data', d => { if (String(d).includes('[server]')) res(p); }));
