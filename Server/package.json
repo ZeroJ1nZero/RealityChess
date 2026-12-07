@@ -1,0 +1,18 @@
+{
+  "name": "realitychess-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reality Chess 온라인 대전 서버 (WebGL 파일 제공 + WebSocket 중계 + 전적 저장)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/e2e.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "ws": "^8.23.1"
+  }
+}
