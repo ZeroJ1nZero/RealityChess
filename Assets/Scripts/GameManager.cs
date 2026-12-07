@@ -5,6 +5,9 @@ using UnityEngine.EventSystems;
 
 public enum GameState { Menu, Playing, Animating, Promotion, GameOver }
 
+/// <summary>같은 화면 대전 / 싱글 모드(AI 상대) / 온라인 대전.</summary>
+public enum GameMode { Local, Single, Online }
+
 /// <summary>
 /// 보드 상태, 입력, 룰 진행을 담당한다.
 /// 프리팹·머티리얼 참조는 RealityChess/프로젝트 자동 구성 메뉴가 채워 준다.
@@ -42,6 +45,12 @@ public class GameManager : MonoBehaviour
     public float whiteTimeLeft = 300f;
     public float blackTimeLeft = 300f;
 
+    [Header("싱글 모드 AI")]
+    [Tooltip("AI가 수를 두기 전에 기다리는 시간(초, 최소~최대 사이 무작위).")]
+    public Vector2 aiThinkSeconds = new Vector2(0.8f, 1.6f);
+    [Tooltip("AI가 무승부 요청을 받아들이는 기준: AI 형세(기물 가치·체력)가 이만큼 이상 불리할 때만 수락. 폰 1개 ≈ 1.")]
+    public float aiDrawAcceptBehind = 2f;
+
     [Header("연출")]
     public float moveDuration = 0.35f;
     public float attackDuration = 0.3f;
@@ -57,14 +66,24 @@ public class GameManager : MonoBehaviour
     public bool WhiteTurn { get; private set; } = true;
     public ChessPiece Selected => selected;
 
-    // ---------- 온라인 대전 ----------
-    /// <summary>온라인 대전 중인지 (같은 화면 대전이면 false).</summary>
-    public bool Online { get; private set; }
-    /// <summary>온라인에서 내가 백인지.</summary>
+    public GameMode Mode { get; private set; } = GameMode.Local;
+    /// <summary>온라인 대전 중인지.</summary>
+    public bool Online => Mode == GameMode.Online;
+    /// <summary>싱글 모드(AI 상대)인지.</summary>
+    public bool Single => Mode == GameMode.Single;
+    /// <summary>온라인·싱글에서 내가 백인지 (싱글은 항상 백).</summary>
     public bool MyWhite { get; private set; }
     public string WhiteName { get; private set; }
     public string BlackName { get; private set; }
-    bool MyTurn => !Online || WhiteTurn == MyWhite;
+    /// <summary>같은 화면 대전은 언제나 true, 그 밖에는 내 차례일 때만.</summary>
+    public bool MyTurn => Mode == GameMode.Local || WhiteTurn == MyWhite;
+
+    // ---------- 항복 / 무승부 요청 ----------
+    readonly bool[] drawBlocked = new bool[2]; // [0] 백, [1] 흑: 요청이 거절된 뒤 한 수를 두기 전까지 다시 요청할 수 없다
+    bool drawPending;                           // 내 무승부 요청이 답을 기다리는 중
+    bool drawDialogOpen;                        // 온라인: 상대의 요청에 답하는 창이 떠 있음
+    float aiMoveAt = -1f;                       // 싱글: AI가 수를 둘 시각
+    static int SideIndex(bool white) => white ? 0 : 1;
 
     readonly Queue<NetMsg> remoteMoves = new Queue<NetMsg>();
     NetMsg serverEnd;              // 서버가 알려 준 최종 결과 (전적 포함)
@@ -123,11 +142,29 @@ public class GameManager : MonoBehaviour
     /// <summary>같은 화면 대전 (한 화면에서 둘이 번갈아 둔다, 전적에 반영하지 않음).</summary>
     public void StartGame()
     {
-        Online = false;
+        Mode = GameMode.Local;
         BeginBoard(timePerPlayer);
         ui.ShowGame();
         ui.SetPlayers(null, null, true);
         RefreshTurnUi();
+    }
+
+    /// <summary>싱글 모드: 내가 백, AI가 흑. 내 시계만 흐르고 전적에 반영하지 않는다.</summary>
+    public void StartSingle()
+    {
+        Mode = GameMode.Single;
+        MyWhite = true;
+        BeginBoard(timePerPlayer);
+        ui.ShowGame();
+        ui.SetPlayers("나", "AI (보통)", true, markMe: false);
+        RefreshTurnUi();
+    }
+
+    /// <summary>결과 화면의 "다시 하기": 같은 모드로 새 판을 연다.</summary>
+    public void Restart()
+    {
+        if (Single) StartSingle();
+        else StartGame();
     }
 
     void BeginBoard(float seconds)
@@ -142,6 +179,9 @@ public class GameManager : MonoBehaviour
         pendingSend = false;
         pendingPromotion = null;
         resumeDeadline = -1f;
+        drawBlocked[0] = drawBlocked[1] = false;
+        drawPending = drawDialogOpen = false;
+        aiMoveAt = -1f;
         WhiteTurn = true;
         whiteTimeLeft = blackTimeLeft = seconds;
         SetCameraSide(!Online || MyWhite);
@@ -159,14 +199,16 @@ public class GameManager : MonoBehaviour
 
     void RefreshTurnUi()
     {
-        ui.UpdateTurn(WhiteTurn, Online ? (bool?)MyTurn : null);
+        ui.UpdateTurn(WhiteTurn, Mode == GameMode.Local ? null : (bool?)MyTurn, Single);
         ui.UpdateClocks(whiteTimeLeft, blackTimeLeft, WhiteTurn, lowTimeWarning);
     }
 
-    /// <summary>자기 차례에만 시간이 줄어든다. 애니메이션·프로모션 중에는 멈춘다 (같은 화면 대전은 게임 방법을 보는 동안에도 멈춤).</summary>
+    /// <summary>자기 차례에만 시간이 줄어든다. 애니메이션·프로모션 중에는 멈춘다
+    /// (같은 화면 대전·싱글은 게임 방법을 보거나 무승부 요청의 답을 기다리는 동안에도 멈춤. 싱글의 AI 시계는 흐르지 않는다).</summary>
     void TickClock()
     {
-        if (State != GameState.Playing || (!Online && ui.IsHowToOpen)) return;
+        if (State != GameState.Playing || (!Online && (ui.IsHowToOpen || drawPending))) return;
+        if (Single && !WhiteTurn) return;
 
         if (WhiteTurn) whiteTimeLeft = Mathf.Max(0f, whiteTimeLeft - Time.deltaTime);
         else blackTimeLeft = Mathf.Max(0f, blackTimeLeft - Time.deltaTime);
@@ -195,7 +237,7 @@ public class GameManager : MonoBehaviour
     /// <summary>서버의 start(새 대전) / resume(끊겼다 돌아옴) 메시지로 대전을 연다.</summary>
     void StartOnline(NetMsg m)
     {
-        Online = true;
+        Mode = GameMode.Online;
         MyWhite = m.IsWhite;
         WhiteName = m.white;
         BlackName = m.black;
@@ -217,6 +259,12 @@ public class GameManager : MonoBehaviour
         ui.HideBanner();
         if (m.oppAway) ui.ShowBanner("상대의 연결이 끊겼습니다. 돌아오기를 기다리는 중…", 30f);
         if (m.t == "start") sound.PlayWin();
+
+        // 다시 연결: 답을 기다리던 무승부 요청을 이어 간다
+        string myColor = MyWhite ? "white" : "black";
+        drawBlocked[SideIndex(MyWhite)] = m.drawBlocked;
+        if (m.drawOffer == myColor) drawPending = true;
+        else if (!string.IsNullOrEmpty(m.drawOffer)) ShowDrawOfferDialog();
     }
 
     void OnNetMessage(NetMsg m)
@@ -256,6 +304,32 @@ public class GameManager : MonoBehaviour
             case "login_ok":
                 // 대전 중에 다시 연결됨 → 서버가 곧 resume 을 보낸다. 안 오면 그 사이 대전이 끝난 것.
                 if (Online && !endingStarted) resumeDeadline = Time.unscaledTime + 4f;
+                break;
+
+            case "draw_offer":
+                if (Online && !endingStarted) ShowDrawOfferDialog();
+                break;
+
+            case "draw_cancel":
+                if (Online && drawDialogOpen)
+                {
+                    drawDialogOpen = false;
+                    ui.CloseConfirm();
+                    ui.ShowBanner("상대가 무승부 요청을 거두고 수를 두었습니다.", 0f, 3f);
+                }
+                break;
+
+            case "draw_declined":
+                if (!Online || endingStarted) break;
+                drawPending = false;
+                drawBlocked[SideIndex(MyWhite)] = true;
+                ui.ShowBanner("상대가 거절했습니다. 한 수를 둔 다음에 다시 요청할 수 있습니다.", 0f, 3f);
+                break;
+
+            case "draw_fail":
+                if (!Online || endingStarted) break;
+                drawPending = false;
+                ui.ShowBanner(m.msg, 0f, 3f);
                 break;
 
             case "kicked":
@@ -321,6 +395,14 @@ public class GameManager : MonoBehaviour
                 endingStarted = true;
                 FinishGame(winnerWhite, $"{loser}님이 대전에서 나갔습니다.");
                 return;
+            case "resign":
+                endingStarted = true;
+                FinishGame(winnerWhite, winnerWhite == MyWhite ? "상대가 항복했습니다." : "항복했습니다.");
+                return;
+            case "draw":
+                endingStarted = true;
+                FinishGame(null, "무승부 요청을 수락했습니다.");
+                return;
             case "disconnect":
                 endingStarted = true;
                 FinishGame(winnerWhite, $"{loser}님의 연결이 끊긴 뒤 30초 안에 돌아오지 않았습니다.");
@@ -346,6 +428,8 @@ public class GameManager : MonoBehaviour
 
     void SendMove(Vector2Int from, Vector2Int to, int promo)
     {
+        // 답을 받기 전에 수를 두면 서버가 내 무승부 요청을 취소한다
+        if (drawPending) { drawPending = false; ui.HideBanner(); }
         int clock = Mathf.RoundToInt((MyWhite ? whiteTimeLeft : blackTimeLeft) * 1000f);
         net.Send(new NetOut { t = "move", fx = from.x, fy = from.y, tx = to.x, ty = to.y, promo = promo, clockMs = clock });
     }
@@ -360,8 +444,115 @@ public class GameManager : MonoBehaviour
     public void LeaveOnline()
     {
         if (Online && !endingStarted) net.Send("leave");
-        Online = false;
+        if (Online) Mode = GameMode.Local;
         ui.HideBanner();
+    }
+
+    // ================= 항복 / 무승부 요청 =================
+
+    /// <summary>항복할 수 있는지 (기물이 움직이는 중이거나 승부가 난 뒤에는 안 됨).</summary>
+    public bool CanResign => (State == GameState.Playing || State == GameState.Promotion) && !endingStarted;
+
+    /// <summary>무승부를 요청할 수 있는지: 자기 차례이고, 답을 기다리는 중이 아니고, 거절당한 뒤 한 수를 뒀을 때.</summary>
+    public bool CanOfferDraw => State == GameState.Playing && !endingStarted && MyTurn && !drawPending
+                                && !drawBlocked[SideIndex(WhiteTurn)];
+
+    /// <summary>항복 (확인 창을 거친 뒤 호출). 싱글은 내가, 같은 화면 대전은 지금 차례인 쪽이, 온라인은 내가 진다.</summary>
+    public void Resign()
+    {
+        if (!CanResign) return;
+        bool loserWhite = Mode == GameMode.Local ? WhiteTurn : MyWhite;
+        ui.HidePromotion();
+        pendingPromotion = null;
+        pendingSend = false;
+        drawPending = false;
+        if (Online) net.Send("resign");
+        endingStarted = true;
+        FinishGame(!loserWhite, Mode == GameMode.Local ? $"{PieceInfo.Side(loserWhite)}이 항복했습니다." : "항복했습니다.");
+    }
+
+    public void OfferDraw()
+    {
+        if (!CanOfferDraw) return;
+        Deselect();
+        bool side = WhiteTurn;
+        drawPending = true;
+        switch (Mode)
+        {
+            case GameMode.Local:
+                ui.Confirm($"<b>{PieceInfo.Side(!side)}</b>, 무승부에 동의합니까?\n<size=24>({PieceInfo.Side(side)}이 무승부를 요청했습니다)</size>",
+                    "수락", () =>
+                    {
+                        drawPending = false;
+                        if (!CanResign) return;
+                        endingStarted = true;
+                        FinishGame(null, "무승부 요청을 수락했습니다.");
+                    },
+                    "거절", () => DrawDeclined(side, $"{PieceInfo.Side(!side)}이 거절했습니다. 한 수를 둔 다음에 다시 요청할 수 있습니다."));
+                break;
+
+            case GameMode.Single:
+                ui.ShowBanner("AI가 무승부 요청을 생각하는 중…");
+                StartCoroutine(AiDrawReply());
+                break;
+
+            case GameMode.Online:
+                net.Send("draw_offer");
+                ui.ShowBanner("무승부를 요청했습니다. 상대의 답을 기다리는 중…");
+                break;
+        }
+    }
+
+    void DrawDeclined(bool side, string message)
+    {
+        drawPending = false;
+        drawBlocked[SideIndex(side)] = true;
+        ui.ShowBanner(message, 0f, 3f);
+    }
+
+    /// <summary>싱글: AI는 자기 형세가 불리할 때만(남은 기물·체력) 무승부를 받아들인다.</summary>
+    IEnumerator AiDrawReply()
+    {
+        yield return new WaitForSeconds(1f);
+        if (!drawPending || endingStarted) yield break;
+        float ai = ChessAI.Evaluate(board, false, queenPrefab);
+        if (ai <= -aiDrawAcceptBehind)
+        {
+            drawPending = false;
+            endingStarted = true;
+            FinishGame(null, "AI가 무승부 요청을 수락했습니다.");
+        }
+        else DrawDeclined(true, "AI가 거절했습니다. 한 수를 둔 다음에 다시 요청할 수 있습니다.");
+    }
+
+    /// <summary>온라인: 상대의 무승부 요청에 답하는 창.</summary>
+    void ShowDrawOfferDialog()
+    {
+        drawDialogOpen = true;
+        ui.Confirm("상대가 <b>무승부</b>를 요청했습니다.\n<size=24>수락하면 무승부로 끝나고 두 사람 모두 1무가 기록됩니다.</size>",
+            "수락", () => { drawDialogOpen = false; net.Send(new NetOut { t = "draw_reply", accept = true }); },
+            "거절", () => { drawDialogOpen = false; net.Send(new NetOut { t = "draw_reply", accept = false }); });
+    }
+
+    /// <summary>싱글: AI 차례면 잠시 생각한 뒤 수를 둔다.</summary>
+    void UpdateSingle()
+    {
+        if (!Single || State != GameState.Playing || WhiteTurn || endingStarted) { aiMoveAt = -1f; return; }
+        if (ui.IsHowToOpen) return;
+        if (aiMoveAt < 0f) { aiMoveAt = Time.time + Random.Range(aiThinkSeconds.x, aiThinkSeconds.y); return; }
+        if (Time.time < aiMoveAt) return;
+        aiMoveAt = -1f;
+
+        if (ChessAI.ChooseMove(board, false, queenPrefab, out var m))
+        {
+            var p = board[m.from.x, m.from.y];
+            if (p != null && FindAction(p, m.to, out var a))
+            {
+                StartCoroutine(Execute(p, a, (int)PieceType.Queen)); // AI 프로모션은 항상 퀸
+                return;
+            }
+        }
+        Debug.LogWarning("[AI] 둘 수 있는 수를 찾지 못했습니다.");
     }
 
     /// <summary>재접속 때 이미 둔 수를 연출 없이 바로 반영한다.</summary>
@@ -495,6 +686,7 @@ public class GameManager : MonoBehaviour
 
     void EndTurn()
     {
+        drawBlocked[SideIndex(WhiteTurn)] = false; // 한 수를 뒀으니 다시 무승부를 요청할 수 있다
         WhiteTurn = !WhiteTurn;
         State = GameState.Playing;
         RefreshTurnUi();
@@ -515,13 +707,11 @@ public class GameManager : MonoBehaviour
         sound.PlayWin();
         string title = whiteWins == null ? "무승부" : $"{PieceInfo.Side(whiteWins.Value)} 승리!";
         string record = null;
-        if (Online)
-        {
-            // 온라인은 내 입장에서 보여 준다
-            if (whiteWins != null) title = whiteWins.Value == MyWhite ? "승리!" : "패배";
-            record = recordOverride ?? (serverEnd != null ? RecordText(serverEnd) : "전적 저장 중…");
-        }
-        ui.ShowGameOver(title, reason, Online, record);
+        drawPending = drawDialogOpen = false;
+        // 온라인·싱글은 내 입장에서 보여 준다
+        if (Mode != GameMode.Local && whiteWins != null) title = whiteWins.Value == MyWhite ? "승리!" : "패배";
+        if (Online) record = recordOverride ?? (serverEnd != null ? RecordText(serverEnd) : "전적 저장 중…");
+        ui.ShowGameOver(title, reason, Mode, record);
     }
 
     bool HasAnyAction(bool white)
@@ -609,6 +799,8 @@ public class GameManager : MonoBehaviour
     {
         TickClock();
         UpdateOnline();
+        UpdateSingle();
+        ui.SetGameActions(CanResign, CanOfferDraw);
 
         if (State != GameState.Playing)
         {
@@ -651,7 +843,7 @@ public class GameManager : MonoBehaviour
         }
 
         var p = board[sq.x, sq.y];
-        if (!MyTurn) { Deselect(); return; }   // 온라인: 상대 차례에는 고를 수 없다
+        if (!MyTurn || (drawPending && !Online)) { Deselect(); return; }   // 상대(온라인·AI) 차례이거나 무승부 답을 기다리는 중
         if (p != null && p.isWhite == WhiteTurn && p != selected) Select(p);
         else Deselect();
     }

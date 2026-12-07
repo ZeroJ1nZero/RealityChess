@@ -21,13 +21,14 @@ public partial class UIManager : MonoBehaviour
     GameManager game;
     SoundManager sound;
     RectTransform canvasRoot, labelsRoot;
-    GameObject menuPanel, howToPanel, settingsPanel, hudPanel, promotionPanel, gameOverPanel;
+    GameObject menuPanel, versusPanel, howToPanel, settingsPanel, hudPanel, promotionPanel, gameOverPanel;
     RectTransform tooltip;
     Text whiteClock, blackClock;
     Image whiteClockBg, blackClockBg;
     Text tooltipText, turnText, selectedText, gameOverTitle, gameOverReason, gameOverRecord, promotionTitle, volumeValue;
     Text whiteName, blackName, hudMenuLabel, gameOverPrimaryLabel;
-    bool gameOverOnline;
+    GameMode gameOverMode;
+    Button resignButton, drawButton;
     RectTransform promotionButtons;
     GameObject cinematicBlocker;
     CanvasGroup hourglass;
@@ -58,6 +59,7 @@ public partial class UIManager : MonoBehaviour
         BuildHud();
         BuildBanner();
         BuildMenu();
+        BuildVersus();
         BuildOnline();
         BuildRanking();
         BuildPromotion();
@@ -78,11 +80,32 @@ public partial class UIManager : MonoBehaviour
         Label(col, "REALITY CHESS", 84, TextAnchor.MiddleCenter, Color.white, 110).fontStyle = FontStyle.Bold;
         Spacer(col, 20);
         MakeButton(col, "게임 방법", Secondary, () => howToPanel.SetActive(true), 80);
-        MakeButton(col, "온라인 대전", Primary, ShowOnline, 80);
-        MakeButton(col, "같은 화면 대전", Primary, () => game.StartGame(), 80);
+        MakeButton(col, "싱글 모드", Primary, () => game.StartSingle(), 80);
+        MakeButton(col, "대전 모드", Primary, ShowVersus, 80);
         MakeButton(col, "랭킹", Accent, ShowRanking, 80);
         MakeButton(col, "게임 설정", Secondary, () => settingsPanel.SetActive(true), 80);
         menuStatus = Label(col, "", 24, TextAnchor.MiddleCenter, new Color(1, 1, 1, 0.7f), 40);
+    }
+
+    /// <summary>대전 모드: 온라인 대전 / 같은 화면 대전 중에서 고른다.</summary>
+    void BuildVersus()
+    {
+        versusPanel = Dim("Versus", 0.7f);
+        var col = Column(versusPanel.transform, new Vector2(680, 520), 20);
+        col.GetComponent<Image>().color = PanelColor;
+        col.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(50, 50, 40, 40);
+        Label(col, "대전 모드", 52, TextAnchor.MiddleCenter, Color.white, 76).fontStyle = FontStyle.Bold;
+        MakeButton(col, "온라인 대전", Primary, ShowOnline, 80);
+        MakeButton(col, "같은 화면 대전", Primary, () => game.StartGame(), 80);
+        Spacer(col, 4);
+        MakeButton(col, "뒤로", Secondary, () => versusPanel.SetActive(false), 70, 30);
+        versusPanel.SetActive(false);
+    }
+
+    void ShowVersus()
+    {
+        versusPanel.SetActive(true);
+        versusPanel.transform.SetAsLastSibling();
     }
 
     void BuildHud()
@@ -101,10 +124,12 @@ public partial class UIManager : MonoBehaviour
         blackName = PlayerName(360f);
 
         var right = NewRect("TopRight", hudPanel.transform);
-        Place(right, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-16, -16), new Vector2(220, 168));
+        Place(right, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-16, -16), new Vector2(220, 300));
         var v = right.gameObject.AddComponent<VerticalLayoutGroup>();
         v.spacing = 12; v.childControlHeight = true; v.childControlWidth = true; v.childForceExpandHeight = false;
         MakeButton(right, "게임 방법", Secondary, () => howToPanel.SetActive(true), 66, 28);
+        resignButton = MakeButton(right, "항복", new Color(0.7f, 0.25f, 0.2f), OnResign, 66, 28);
+        drawButton = MakeButton(right, "무승부 요청", new Color(0.35f, 0.45f, 0.55f), () => game.OfferDraw(), 66, 28);
         hudMenuLabel = MakeButton(right, "메인 메뉴", Secondary, OnHudMenu, 66, 28).GetComponentInChildren<Text>();
 
         var info = Place(Img(NewRect("SelectedInfo", hudPanel.transform), PanelColor).rectTransform,
@@ -142,26 +167,42 @@ public partial class UIManager : MonoBehaviour
         return t;
     }
 
-    /// <summary>온라인이면 시계 아래에 닉네임을 보여 준다 (null이면 숨김).</summary>
-    public void SetPlayers(string white, string black, bool myWhite)
+    /// <summary>시계 아래에 이름을 보여 준다 (null이면 숨김). markMe면 내 쪽에 (나)를 붙인다.</summary>
+    public void SetPlayers(string white, string black, bool myWhite, bool markMe = true)
     {
-        bool online = white != null;
-        whiteName.gameObject.SetActive(online);
-        blackName.gameObject.SetActive(online);
-        if (online)
+        bool show = white != null;
+        whiteName.gameObject.SetActive(show);
+        blackName.gameObject.SetActive(show);
+        if (show)
         {
-            whiteName.text = white + (myWhite ? "  <color=#ffd166>(나)</color>" : "");
-            blackName.text = black + (!myWhite ? "  <color=#ffd166>(나)</color>" : "");
+            whiteName.text = white + (markMe && myWhite ? "  <color=#ffd166>(나)</color>" : "");
+            blackName.text = black + (markMe && !myWhite ? "  <color=#ffd166>(나)</color>" : "");
         }
-        hudMenuLabel.text = online ? "나가기 (기권)" : "메인 메뉴";
+        hudMenuLabel.text = "메인 메뉴";
     }
 
     void OnHudMenu()
     {
         if (game.Online && game.State != GameState.GameOver)
-            Confirm("지금 나가면 <b>패배</b>로 기록됩니다.\n정말 나갈까요?", "나가기", () => game.ReturnToMenu());
+            Confirm("대전 중에 메인 메뉴로 나가면 <b>패배</b>로 기록됩니다.\n정말 나갈까요?", "나가기", () => game.ReturnToMenu());
         else
             game.ReturnToMenu();
+    }
+
+    void OnResign()
+    {
+        if (!game.CanResign) return;
+        string text = game.Mode == GameMode.Local ? $"<b>{PieceInfo.Side(game.WhiteTurn)}</b>이 항복할까요?\n{PieceInfo.Side(!game.WhiteTurn)}이 승리합니다."
+            : game.Online ? "항복하면 <b>패배</b>로 기록됩니다.\n정말 항복할까요?"
+            : "정말 항복할까요?\n<size=24>(싱글 모드는 전적에 반영되지 않습니다)</size>";
+        Confirm(text, "항복", () => game.Resign());
+    }
+
+    /// <summary>HUD의 항복·무승부 요청 버튼을 누를 수 있는지 매 프레임 맞춘다.</summary>
+    public void SetGameActions(bool canResign, bool canOfferDraw)
+    {
+        if (resignButton != null && resignButton.interactable != canResign) resignButton.interactable = canResign;
+        if (drawButton != null && drawButton.interactable != canOfferDraw) drawButton.interactable = canOfferDraw;
     }
 
     public bool IsHowToOpen => howToPanel != null && howToPanel.activeSelf;
@@ -293,8 +334,8 @@ public partial class UIManager : MonoBehaviour
         Spacer(col, 6);
         gameOverPrimaryLabel = MakeButton(col, "다시 하기", Primary, () =>
         {
-            if (gameOverOnline) game.ReturnToLobby();
-            else game.StartGame();
+            if (gameOverMode == GameMode.Online) game.ReturnToLobby();
+            else game.Restart();
         }, 80).GetComponentInChildren<Text>();
         MakeButton(col, "메인 메뉴", Secondary, () => game.ReturnToMenu(), 80);
         gameOverPanel.SetActive(false);
@@ -323,6 +364,7 @@ public partial class UIManager : MonoBehaviour
     public void ShowMenu()
     {
         menuPanel.SetActive(true);
+        versusPanel.SetActive(false);
         hudPanel.SetActive(false);
         gameOverPanel.SetActive(false);
         promotionPanel.SetActive(false);
@@ -337,6 +379,7 @@ public partial class UIManager : MonoBehaviour
     public void ShowGame()
     {
         menuPanel.SetActive(false);
+        versusPanel.SetActive(false);
         hudPanel.SetActive(true);
         gameOverPanel.SetActive(false);
         promotionPanel.SetActive(false);
@@ -348,11 +391,13 @@ public partial class UIManager : MonoBehaviour
         ShowSelected(null);
     }
 
-    /// <param name="myTurn">온라인이면 내 차례인지, 같은 화면 대전이면 null.</param>
-    public void UpdateTurn(bool white, bool? myTurn = null)
+    /// <param name="myTurn">온라인·싱글이면 내 차례인지, 같은 화면 대전이면 null.</param>
+    /// <param name="vsAi">싱글 모드이면 상대를 "AI"로 부른다.</param>
+    public void UpdateTurn(bool white, bool? myTurn = null, bool vsAi = false)
     {
         turnText.text = myTurn == null ? $"{PieceInfo.Side(white)} 차례"
-            : myTurn.Value ? $"내 차례 ({PieceInfo.Side(white)})" : $"상대 차례 ({PieceInfo.Side(white)})";
+            : myTurn.Value ? $"내 차례 ({PieceInfo.Side(white)})"
+            : $"{(vsAi ? "AI" : "상대")} 차례 ({PieceInfo.Side(white)})";
         turnText.color = PieceInfo.SideColor(white);
     }
 
@@ -364,14 +409,16 @@ public partial class UIManager : MonoBehaviour
             : $"<b>{PieceInfo.Side(p.isWhite)} {PieceInfo.Name(p.type)}</b>\n체력 {p.health}/{p.maxHealth}   공격력 {p.attack}";
     }
 
-    public void ShowGameOver(string title, string reason, bool online = false, string record = null)
+    public void ShowGameOver(string title, string reason, GameMode mode, string record = null)
     {
+        bool online = mode == GameMode.Online;
         HideTooltip();
         HideBanner();
         confirmPanel.SetActive(false);
+        promotionPanel.SetActive(false);
         gameOverTitle.text = title;
         gameOverReason.text = reason;
-        gameOverOnline = online;
+        gameOverMode = mode;
         gameOverPrimaryLabel.text = online ? "로비로" : "다시 하기";
         gameOverRecord.gameObject.SetActive(online);
         gameOverRecord.text = record ?? "";
@@ -381,7 +428,7 @@ public partial class UIManager : MonoBehaviour
     /// <summary>서버가 전적을 저장한 뒤 결과 화면의 전적 줄을 바꾼다.</summary>
     public void SetGameOverRecord(string text)
     {
-        if (gameOverRecord != null && gameOverOnline) gameOverRecord.text = text;
+        if (gameOverRecord != null && gameOverMode == GameMode.Online) gameOverRecord.text = text;
     }
 
     public void ShowPromotion(bool white, ChessPiece[] options)
@@ -657,6 +704,8 @@ public partial class UIManager : MonoBehaviour
         cb.highlightedColor = Color.Lerp(color, Color.white, 0.25f);
         cb.pressedColor = Color.Lerp(color, Color.black, 0.25f);
         cb.selectedColor = color;
+        cb.disabledColor = new Color(color.r * 0.5f, color.g * 0.5f, color.b * 0.5f, 0.6f);
+        cb.colorMultiplier = 1f;
         b.colors = cb;
         b.navigation = new Navigation { mode = Navigation.Mode.None };
         b.onClick.AddListener(() => { sound.PlayClick(); onClick(); });
@@ -684,7 +733,7 @@ public partial class UIManager : MonoBehaviour
 • 체크와 체크메이트가 없습니다. <b>킹의 체력이 0이 되면 패배</b>합니다.
 • <b>시간제한</b>: 각자 5분을 갖고, 자기 차례에만 시간이 줄어듭니다. <b>시간이 0이 되면 패배</b>합니다.
   (기물이 움직이는 동안, 프로모션 선택 중에는 시간이 멈춥니다.
-   같은 화면 대전에서는 게임 방법을 보는 동안에도 멈춥니다.)
+   같은 화면 대전·싱글 모드에서는 게임 방법을 보는 동안에도 멈춥니다.)
 • 프로모션으로 바뀐 기물은 체력이 가득 찬 상태로 시작합니다.
 • 캐슬링과 앙파상은 없습니다.
 
@@ -696,16 +745,32 @@ public partial class UIManager : MonoBehaviour
 4. 원하는 칸을 클릭하면 실행되고 차례가 넘어갑니다. 우클릭하면 선택을 취소합니다.
 5. 상대 킹의 체력을 0으로 만들면 승리합니다.
 
+<size=34><b><color=#ffd166>■ 싱글 모드 (AI 상대)</color></b></size>
+• 친구가 없을 때 혼자 연습하는 모드입니다. 내가 백, AI가 흑입니다.
+• 룰과 5분 시계는 같지만 <b>내 시계만 흐르고</b>, AI는 1~2초 안에 둡니다.
+• AI는 잡을 수 있는 기물을 잡고 자기 킹을 지킵니다. 아무렇게나 두면 집니다.
+• 싱글 모드 결과는 전적·랭킹에 반영되지 않습니다.
+
+<size=34><b><color=#ff9b9b>■ 항복과 무승부 요청</color></b></size>
+• <b>항복</b>: 확인 창을 거친 뒤 바로 집니다.
+  (같은 화면 대전은 지금 차례인 쪽이 지고, 온라인 대전은 패배로 기록됩니다.)
+• <b>무승부 요청</b>: 자기 차례에만 할 수 있습니다. 상대가 수락하면 무승부로 끝납니다.
+  - 온라인 대전: 상대 화면에 수락/거절 창이 뜹니다. 답을 받기 전에 수를 두면 요청은 취소됩니다.
+  - 같은 화면 대전: 상대가 수락/거절을 고릅니다.
+  - 싱글 모드: AI는 자기 형세(남은 기물·체력)가 불리할 때만 받아들입니다.
+• 요청이 거절되면 한 수를 둔 다음에야 다시 요청할 수 있습니다.
+• 온라인 대전 중에 <b>메인 메뉴</b>로 나가도 패배로 기록됩니다.
+
 <size=34><b><color=#7fd8ff>■ 온라인 대전</color></b></size>
 • 닉네임과 숫자 4자리 PIN으로 로그인합니다. 처음 쓰는 닉네임이면 새로 만들어지고,
   다른 PC에서도 같은 닉네임·PIN으로 이어서 할 수 있습니다.
 • <b>방 만들기</b>를 누르면 4자리 방 코드가 나옵니다. 친구가 그 코드를 입력하면 바로 시작합니다.
   백·흑은 무작위로 정해집니다.
-• 대전 중에 나가거나, 창을 닫거나 연결이 끊긴 뒤 <b>30초 안에 돌아오지 않으면 패배</b>합니다.
+• 대전 중에 메인 메뉴로 나가거나, 창을 닫거나 연결이 끊긴 뒤 <b>30초 안에 돌아오지 않으면 패배</b>합니다.
   (같은 PC·같은 브라우저로 다시 열면 자동으로 로그인되어 이어서 둡니다.)
 • 온라인 대전이 끝나면 승·패·무가 기록되고, 메인 메뉴의 <b>랭킹</b>에서 순위를 볼 수 있습니다.
   순위는 승수가 많은 순서이고, 승수가 같으면 패가 적은 사람이 위입니다.
-• 같은 화면 대전은 전적에 반영되지 않습니다.
+• 싱글 모드와 같은 화면 대전은 전적에 반영되지 않습니다.
 
 <size=34><b><color=#e0a3ff>■ 수치는 이렇게 정했습니다</color></b></size>
 <b>기물     체력   공격력</b>

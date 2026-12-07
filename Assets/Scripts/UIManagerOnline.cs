@@ -21,8 +21,8 @@ public partial class UIManager
     Text rankingInfo, rankingMe;
 
     GameObject confirmPanel;
-    Text confirmText, confirmYesLabel;
-    Action confirmYes;
+    Text confirmText, confirmYesLabel, confirmNoLabel;
+    Action confirmYes, confirmNo;
 
     GameObject banner;
     Text bannerText;
@@ -187,11 +187,17 @@ public partial class UIManager
         col.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(40, 40, 36, 36);
         confirmText = Label(col, "", 32, TextAnchor.MiddleCenter, Color.white, 120);
         var r = Row(col, 80);
-        MakeButton(r, "취소", Secondary, () => confirmPanel.SetActive(false), 80);
+        confirmNoLabel = MakeButton(r, "취소", Secondary, () =>
+        {
+            confirmPanel.SetActive(false);
+            var no = confirmNo; confirmNo = null;
+            no?.Invoke();
+        }, 80).GetComponentInChildren<Text>();
         confirmYesLabel = MakeButton(r, "확인", new Color(0.75f, 0.25f, 0.2f), () =>
         {
             confirmPanel.SetActive(false);
-            confirmYes?.Invoke();
+            var yes = confirmYes; confirmYes = null;
+            yes?.Invoke();
         }, 80).GetComponentInChildren<Text>();
         confirmPanel.SetActive(false);
     }
@@ -424,13 +430,23 @@ public partial class UIManager
 
     // ================= 확인 창 / 배너 =================
 
-    public void Confirm(string text, string yesLabel, Action onYes)
+    /// <summary>확인 창. 왼쪽 버튼(noLabel)은 onNo, 오른쪽 버튼(yesLabel)은 onYes를 부른다.</summary>
+    public void Confirm(string text, string yesLabel, Action onYes, string noLabel = "취소", Action onNo = null)
     {
         confirmText.text = text;
         confirmYesLabel.text = yesLabel;
+        confirmNoLabel.text = noLabel;
         confirmYes = onYes;
+        confirmNo = onNo;
         confirmPanel.SetActive(true);
         confirmPanel.transform.SetAsLastSibling();
+    }
+
+    /// <summary>답하지 않은 채로 확인 창을 닫는다 (버튼의 동작은 부르지 않음).</summary>
+    public void CloseConfirm()
+    {
+        confirmYes = confirmNo = null;
+        if (confirmPanel != null) confirmPanel.SetActive(false);
     }
 
     /// <param name="countdown">0보다 크면 남은 초를 함께 보여 준다.</param>

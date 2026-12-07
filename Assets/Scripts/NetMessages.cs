@@ -42,13 +42,15 @@ public class NetMsg
     public string turn;
     public NetMove[] moves;
     public bool oppAway;
+    public string drawOffer;      // 다시 연결: 답을 기다리는 무승부 요청을 한 쪽 ("white" | "black" | 비어 있음)
+    public bool drawBlocked;      // 다시 연결: 거절당해 아직 다시 요청할 수 없음
 
     // 수 (move)
     public int fx, fy, tx, ty, promo = -1;
 
     // 끝 (end)
     public string winner;         // "white" | "black" | 비어 있으면 무승부
-    public string reason;         // king | nomoves | timeout | leave | disconnect
+    public string reason;         // king | nomoves | timeout | leave | disconnect | resign | draw
     public NetRecords records;
     public bool saved;
 
@@ -73,4 +75,5 @@ public class NetOut
     public int fx, fy, tx, ty, promo = -1;
     public int clockMs;
     public string winner, reason;
+    public bool accept;           // draw_reply: 무승부 요청 수락 여부
 }

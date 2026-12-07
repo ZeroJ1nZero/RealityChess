@@ -129,6 +129,8 @@ function startMsg(room, key, resume) {
     turn: room.turn,
     moves: resume ? room.moves : [],
     oppAway: resume ? !conns.has(room.keys[other(colorOf(room, key))]) : false,
+    drawOffer: room.drawOffer || '',                        // 답을 기다리는 무승부 요청 (요청한 쪽 색)
+    drawBlocked: !!room.drawBlocked[colorOf(room, key)],
   };
 }
 
@@ -178,6 +180,8 @@ const handlers = {
       code: newCode(), host: ws.key, hostName: ws.name, state: 'waiting',
       keys: {}, names: {}, moves: [], turn: 'white', clocks: { white: CLOCK_MS, black: CLOCK_MS },
       turnStartedAt: 0, turnTimer: null, awayTimers: { white: null, black: null },
+      drawOffer: null,                              // 무승부를 요청한 쪽 ('white' | 'black'), 답을 기다리는 중
+      drawBlocked: { white: false, black: false },  // 거절당한 뒤 한 수를 두기 전까지는 다시 요청할 수 없다
     };
     room.waitTimer = setTimeout(() => { if (room.state === 'waiting') deleteRoom(room); }, WAITING_ROOM_MS);
     rooms.set(room.code, room);
@@ -230,6 +234,11 @@ const handlers = {
     const floor = room.clocks[color] - elapsed - CLOCK_SLACK_MS;
     room.clocks[color] = Math.max(0, Math.min(room.clocks[color], Math.max(reported, floor)));
     room.moves.push(mv);
+    room.drawBlocked[color] = false;
+    if (room.drawOffer) {                 // 답을 받기 전에 수를 두면 요청은 취소된다
+      room.drawOffer = null;
+      sendTo(room.keys[other(color)], { t: 'draw_cancel' });
+    }
     room.turn = other(color);
     room.turnStartedAt = Date.now();
     armTurnTimer(room);
@@ -249,6 +258,36 @@ const handlers = {
     const winner = m.winner === 'white' || m.winner === 'black' ? m.winner : null;
     const reason = m.reason === 'king' ? 'king' : 'nomoves';
     endGame(room, winner, reason);
+  },
+
+  resign(ws) {
+    const room = rooms.get(userRoom.get(ws.key));
+    if (!room || room.state !== 'playing') return;
+    endGame(room, other(colorOf(room, ws.key)), 'resign');
+  },
+
+  // 무승부 요청: 자기 차례에만, 거절당한 뒤에는 한 수를 둔 다음에야 다시 할 수 있다
+  draw_offer(ws) {
+    const room = rooms.get(userRoom.get(ws.key));
+    if (!room || room.state !== 'playing') return;
+    const color = colorOf(room, ws.key);
+    if (color !== room.turn) return send(ws, { t: 'draw_fail', msg: '무승부 요청은 내 차례에만 할 수 있습니다.' });
+    if (room.drawOffer) return;
+    if (room.drawBlocked[color]) return send(ws, { t: 'draw_fail', msg: '한 수를 둔 다음에 다시 요청할 수 있습니다.' });
+    room.drawOffer = color;
+    sendTo(room.keys[other(color)], { t: 'draw_offer' });
+  },
+
+  draw_reply(ws, m) {
+    const room = rooms.get(userRoom.get(ws.key));
+    if (!room || room.state !== 'playing' || !room.drawOffer) return;
+    const color = colorOf(room, ws.key);
+    if (color === room.drawOffer) return;   // 요청한 사람이 스스로 답할 수는 없다
+    const offerer = room.drawOffer;
+    room.drawOffer = null;
+    if (m.accept === true) return endGame(room, null, 'draw');
+    room.drawBlocked[offerer] = true;
+    sendTo(room.keys[offerer], { t: 'draw_declined' });
   },
 
   leave(ws) {

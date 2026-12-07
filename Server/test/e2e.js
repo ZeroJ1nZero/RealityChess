@@ -56,7 +56,13 @@ async function login(name, pin) {
   return c;
 }
 
+async function myRecord(c) {
+  c.send({ t: 'ranking' });
+  return (await c.next('ranking')).me;
+}
+
 async function pair(a, b) {
+  a.inbox.length = 0; b.inbox.length = 0;   // 지난 판에 남은 메시지는 버린다 (백·흑이 매번 무작위라 섞이지 않게)
   a.send({ t: 'create' });
   const { code } = await a.next('room');
   assert.match(code, /^\d{4}$/);
@@ -143,13 +149,13 @@ async function pair(a, b) {
     const b2 = await login(blackName, blackPin);
     g = await pair(g.white, b2);
     g.black.send({ t: 'leave' });
-    const e3 = await g.white.next('end');
+    const e3 = await g.white.next('end'); await g.black.next('end');
     assert.strictEqual(e3.reason, 'leave'); assert.strictEqual(e3.winner, 'white');
     step('대전 중 나가기 → 패배');
 
     // 8. 서버 쪽 시간 초과 (클라이언트가 아무것도 안 보내도 판정)
     g = await pair(g.white, g.black);
-    const e4 = await g.white.next('end', 8000);
+    const e4 = await g.white.next('end', 8000); await g.black.next('end');
     assert.strictEqual(e4.reason, 'timeout'); assert.strictEqual(e4.winner, 'black');
     step('시간 초과 → 차례였던 쪽 패배');
 
@@ -162,13 +168,51 @@ async function pair(a, b) {
     const x = await login('하늘', '1111');
     g = await pair(dup, x);
     g.white.send({ t: 'result', winner: null, reason: 'nomoves' });
-    const e5 = await g.black.next('end');
+    const e5 = await g.black.next('end'); await g.white.next('end');
     assert.strictEqual(e5.winner, null); assert.strictEqual(e5.records.black.draws, 1);
     step('무승부 기록');
 
-    // 11. 데이터 파일이 다시 읽혀도 전적 유지 (서버 재시작)
+    // 11. 항복 → 항복한 쪽 1패
+    g = await pair(g.white, g.black);
+    const before = await myRecord(g.black);
+    g.black.send({ t: 'resign' });
+    const e6w = await g.white.next('end'), e6b = await g.black.next('end');
+    assert.strictEqual(e6w.reason, 'resign'); assert.strictEqual(e6w.winner, 'white');
+    assert.strictEqual(e6b.records.black.losses, before.losses + 1);
+    step('항복 → 항복한 쪽 패배 기록');
+
+    // 12. 무승부 요청: 차례 아닐 때 거부, 거절 → 알림, 한 수 두기 전 재요청 거부, 수락 → 둘 다 1무
+    g = await pair(g.white, g.black);
+    const dw = (await myRecord(g.white)).draws, db = (await myRecord(g.black)).draws;
+    g.black.send({ t: 'draw_offer' });
+    assert.strictEqual((await g.black.next('draw_fail')).t, 'draw_fail');
+    g.white.send({ t: 'draw_offer' });
+    await g.black.next('draw_offer');
+    g.black.send({ t: 'draw_reply', accept: false });
+    await g.white.next('draw_declined');
+    g.white.send({ t: 'draw_offer' });
+    assert.strictEqual((await g.white.next('draw_fail')).t, 'draw_fail');
+    g.white.send({ t: 'move', fx: 4, fy: 1, tx: 4, ty: 3, clockMs: 3900 });
+    await g.black.next('move');
+    g.black.send({ t: 'move', fx: 4, fy: 6, tx: 4, ty: 4, clockMs: 3900 });
+    await g.white.next('move');
+    g.white.send({ t: 'draw_offer' });                     // 한 수를 뒀으니 다시 가능
+    await g.black.next('draw_offer');
+    g.white.send({ t: 'move', fx: 3, fy: 1, tx: 3, ty: 2, clockMs: 3800 }); // 답 전에 두면 요청 취소
+    await g.black.next('draw_cancel');
+    await g.black.next('move');
+    g.black.send({ t: 'draw_offer' });
+    await g.white.next('draw_offer');
+    g.black.send({ t: 'draw_reply', accept: true });       // 요청한 사람이 스스로 수락할 수는 없다
+    g.white.send({ t: 'draw_reply', accept: true });
+    const e7w = await g.white.next('end'), e7b = await g.black.next('end');
+    assert.strictEqual(e7w.winner, null); assert.strictEqual(e7b.reason, 'draw');
+    assert.strictEqual(e7w.records.white.draws, dw + 1); assert.strictEqual(e7w.records.black.draws, db + 1);
+    step('무승부 요청 (차례 확인·거절·재요청 제한·취소·수락 → 둘 다 1무)');
+
+    // 13. 데이터 파일이 다시 읽혀도 전적 유지 (서버 재시작)
     const saved = JSON.parse(fs.readFileSync(DATA, 'utf8'));
-    assert.strictEqual(saved.games.length, 5);
+    assert.strictEqual(saved.games.length, 7);
     assert.ok(!JSON.stringify(saved).includes('"1234"'), 'PIN 원문이 저장되면 안 됨');
     step('전적 파일 저장 (PIN은 해시로만)');
 

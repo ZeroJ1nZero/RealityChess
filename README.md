@@ -1,8 +1,9 @@
 # Reality Chess
 
 체력과 공격력이 있는 변형 체스 (Unity 6000.6.4f1, WebGL).
-같은 화면 2인 대전과, 링크로 들어와 각자 PC에서 두는 **온라인 대전 + 랭킹**을 지원합니다.
-의도 문서: [docs/intent/realitychess.md](docs/intent/realitychess.md), [docs/intent/online-pvp.md](docs/intent/online-pvp.md)
+혼자 연습하는 **싱글 모드(AI 상대)**, 같은 화면 2인 대전, 링크로 들어와 각자 PC에서 두는 **온라인 대전 + 랭킹**을 지원합니다.
+대전 중에는 **항복**과 **무승부 요청**을 할 수 있습니다.
+의도 문서: [docs/intent/realitychess.md](docs/intent/realitychess.md), [docs/intent/online-pvp.md](docs/intent/online-pvp.md), [docs/intent/single-mode-and-game-actions.md](docs/intent/single-mode-and-game-actions.md)
 
 ## 여는 방법
 
@@ -29,7 +30,7 @@
 | 퀸 | 5 | 3 |
 | 킹 | 6 | 1 |
 
-보드 색, 하이라이트 색, 애니메이션 속도는 씬의 `GameManager` 오브젝트에서 조정합니다.
+보드 색, 하이라이트 색, 애니메이션 속도, 싱글 모드 AI의 생각 시간·무승부 수락 기준은 씬의 `GameManager` 오브젝트에서 조정합니다.
 
 ## 웹 빌드 / 배포
 
@@ -46,13 +47,14 @@
 |---|---|
 | `Scripts/ChessPiece.cs` | 기물 (체력·공격력, 이동/공격/피격/처치 연출) — 프리팹 루트에 붙음 |
 | `Scripts/MoveRules.cs` | 이동·공격 범위 (일반 체스와 동일, 캐슬링·앙파상 없음), 처치/원거리 판정 |
-| `Scripts/GameManager.cs` | 보드 생성, 입력, 차례 진행, 프로모션, 승패(킹 체력 0) |
-| `Scripts/UIManager.cs` | 메인 메뉴, 게임 방법, 설정(사운드), HUD, 공격 미리보기, 결과 화면 |
+| `Scripts/GameManager.cs` | 보드 생성, 입력, 차례 진행, 프로모션, 승패(킹 체력 0), 모드(싱글·같은 화면·온라인), 항복·무승부 요청 |
+| `Scripts/ChessAI.cs` | 싱글 모드 AI ("보통"): 두 수 앞 + 이어지는 처치까지 읽고, 무승부 요청 판단용 형세 계산 |
+| `Scripts/UIManager.cs` | 메인 메뉴·대전 모드 선택, 게임 방법, 설정(사운드), HUD(항복·무승부 요청 버튼), 공격 미리보기, 결과 화면 |
 | `Scripts/UIManagerOnline.cs` | 온라인 로그인·로비·방 코드 대기, 랭킹, 연결 안내 배너, 확인 창 |
 | `Scripts/NetClient.cs` | 온라인 서버 연결 (WebGL: 브라우저 WebSocket, 에디터: .NET), 자동 재연결·재로그인 |
 | `Scripts/NetMessages.cs` | 서버와 주고받는 메시지 형식 |
 | `Plugins/WebGL/RCWeb.jslib` | 브라우저 WebSocket, 한글 닉네임 입력 상자 |
-| `Server/` | 온라인 대전 서버 (Node.js): 게임 파일 제공, 방 코드 대전 중계, 계정·전적 저장, `npm test` 자동 테스트 |
+| `Server/` | 온라인 대전 서버 (Node.js): 게임 파일 제공, 방 코드 대전 중계, 항복·무승부 요청, 계정·전적 저장, `npm test` 자동 테스트 |
 | `Scripts/HealthLabel.cs` | 기물 머리 위 체력 표시 |
 | `Scripts/SoundManager.cs` | 코드로 합성한 효과음, 볼륨 저장 |
 | `Scripts/EndingFX.cs` | 승부 연출 (킹 클로즈업·눈빛·반갈, 기물 사라짐 파티클). 연출 시간·색은 인스펙터에서 조정 |

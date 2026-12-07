@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["Server/server.js"],
       "port": 3000
+    },
+    {
+      "name": "realitychess-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "Object.assign(process.env,{NO_ENV_FILE:'1',DATABASE_URL:'',PORT:'3100',DATA_FILE:require('os').tmpdir()+'/rc-playtest.json'});require('./Server/server.js')"],
+      "port": 3100
     }
   ]
 }
